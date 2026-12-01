@@ -66,6 +66,27 @@ class Runtime:
         if value.shape!=(1,384) or not np.isfinite(value).all() or not np.isclose(np.linalg.norm(value[0]),1,atol=1e-4):raise ValueError('Invalid encoder vector')
         return value[0]
 
+    def embed_observed(self,text):
+        """V2 rejects overflow before encode; tokenizer belongs to verified runtime."""
+        from .inference_contracts import text_hash
+        if getattr(self.encoder,'default_prompt_name',None) is not None:
+            raise ValueError('V2 implicit encoder prompts are unsupported')
+        transformer=self.encoder[0]
+        prepared=text.strip()
+        if transformer.do_lower_case:prepared=prepared.lower()
+        tokens=transformer.tokenizer([prepared],padding=False,truncation=False,
+            add_special_tokens=True)['input_ids'][0]
+        if not 1<=len(tokens)<=self.encoder.max_seq_length:
+            raise ValueError('V2 input exceeds encoder token limit')
+        actual=self.encoder.tokenize([text])['input_ids'][0].tolist()
+        if actual!=tokens:raise ValueError('Unsupported preprocessing or truncation')
+        # Canonical ASCII JSON of actual pre-truncation token IDs, including specials.
+        import json
+        token_digest=hashlib.sha256(json.dumps(tokens,separators=(',',':')).encode('ascii')).hexdigest()
+        vector=self.embed(text)
+        return vector,{'content_sha256':text_hash(text),'input_utf8_bytes':len(text.encode('utf-8')),
+            'token_count':len(tokens),'token_ids_sha256':token_digest}
+
     def classify(self,text):
         x=float(self.embed(text)@self.weights+self.head['intercept'])
         return 1/(1+math.exp(-x)) if x>=0 else math.exp(x)/(1+math.exp(x))

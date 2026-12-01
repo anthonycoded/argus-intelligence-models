@@ -101,3 +101,27 @@ class Classification(Contract):
         if self.prediction!=('defense' if self.defense_score>=self.threshold else 'nondefense'):
             raise ValueError('Prediction/threshold mismatch')
         return self
+
+
+class EmbeddingV2(Contract):
+    """Single-input, provider-observed execution receipt; no batch/cache API."""
+    schema_version:Literal['aic-embedding-response.v2']='aic-embedding-response.v2'
+    experimental:Literal[True]=True
+    request_id:UUID
+    content_sha256:str=Field(pattern=r'^[0-9a-f]{64}$')
+    encoder:EncoderIdentity
+    dimension:int=Field(ge=384,le=384)
+    vector:list[float]=Field(min_length=384,max_length=384)
+    execution:Execution
+    input_utf8_bytes:int=Field(ge=1,le=64000)
+    token_count:int=Field(ge=1,le=256)
+    token_ids_sha256:str=Field(pattern=r'^[0-9a-f]{64}$')
+    preprocessing:Literal['minilm-wordpiece-strip-lower.v1']='minilm-wordpiece-strip-lower.v1'
+    truncated:Literal[False]=False
+
+    @model_validator(mode='after')
+    def vector_profile(self):
+        import math
+        if abs(math.sqrt(math.fsum(v*v for v in self.vector))-1)>1e-4:
+            raise ValueError('Normalized nonzero vector required')
+        return self

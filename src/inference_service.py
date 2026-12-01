@@ -13,7 +13,7 @@ from fastapi import FastAPI,HTTPException,Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from .global_io import parse_json
-from .inference_contracts import ContentInput,RetrievalInput,Classification
+from .inference_contracts import ContentInput,RetrievalInput,Classification,EmbeddingV2,text_hash
 from .inference_audit import Audit
 from .inference_runtime import Runtime
 
@@ -93,6 +93,14 @@ def create_app(*,token,runtime=None,loader=None,index=None,index_loader=None,aud
                     defense_score=score,threshold=threshold,prediction='defense' if score>=threshold else 'nondefense',
                     training_origin=rt.head['training_origin'],human_reference=human,
                     execution={'id':uuid4(),'duration_ms':(time.perf_counter()-start)*1000}).model_dump(mode='json')
+            elif kind=='embeddings_v2':
+                # The ID is minted inside the worker and never taken from caller data.
+                execution_id=uuid4()
+                vector,observed=rt.embed_observed(text)
+                if observed['content_sha256']!=text_hash(text) or text_hash(text)!=body.content_sha256 or observed['input_utf8_bytes']!=len(text.encode('utf-8')):raise ValueError('Input binding mismatch')
+                result=EmbeddingV2(request_id=body.request_id,encoder=rt.identity,
+                    dimension=len(vector),vector=vector.tolist(),**observed,
+                    execution={'id':execution_id,'duration_ms':(time.perf_counter()-start)*1000}).model_dump(mode='json')
             elif kind=='embeddings':
                 result={'schema_version':'aic-experimental-v1','experimental':True,'request_id':str(body.request_id),
                     'content_sha256':body.content_sha256,'encoder':rt.identity,'dimension':384,'vector':rt.embed(text).tolist()}
@@ -119,6 +127,9 @@ def create_app(*,token,runtime=None,loader=None,index=None,index_loader=None,aud
 
     @app.post('/v1/embeddings')
     async def embeddings(body:ContentInput):return await operate(body,'embeddings')
+
+    @app.post('/v2/embeddings')
+    async def embeddings_v2(body:ContentInput):return await operate(body,'embeddings_v2')
 
     @app.post('/v1/retrieve')
     async def retrieve(body:RetrievalInput):return await operate(body,'retrieve')
